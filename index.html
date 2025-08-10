@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Live Score Bug — NCAA Top 25 & NFL Scores</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500&display=swap');
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #000;
+    color: #fff;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    user-select: none;
+  }
+  body {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 10px;
+    box-sizing: border-box;
+    height: 100vh;
+  }
+  .container {
+    display: flex;
+    width: 1900px;
+    max-width: 100vw;
+    gap: 20px;
+  }
+  .panel {
+    background: rgba(20,20,20,0.9);
+    border-radius: 12px;
+    box-shadow: 0 0 15px #00ffffaa;
+    flex: 1;
+    max-width: 900px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 12px 18px;
+    height: 100vh;
+  }
+  h2 {
+    font-family: 'Orbitron', monospace;
+    font-size: 22px;
+    letter-spacing: 2.5px;
+    color: #00ffff;
+    margin: 0 0 10px 0;
+    text-transform: uppercase;
+    border-bottom: 2px solid #00ffff;
+    padding-bottom: 6px;
+    user-select: none;
+  }
+  .list {
+    flex-grow: 1;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #00ffff44 transparent;
+  }
+  .list::-webkit-scrollbar {
+    width: 6px;
+  }
+  .list::-webkit-scrollbar-thumb {
+    background-color: #00ffff44;
+    border-radius: 3px;
+  }
+  .team, .game {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 6px;
+    border-bottom: 1px solid #00ffff33;
+    user-select:none;
+    font-size: 13px;
+  }
+  .team:last-child, .game:last-child {
+    border-bottom: none;
+  }
+  .team-left, .game-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 280px;
+  }
+  .rank {
+    width: 30px;
+    text-align: right;
+    font-weight: 700;
+    font-family: 'Orbitron', monospace;
+    color: #00cccc;
+    user-select: none;
+  }
+  .logo {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    border-radius: 4px;
+    background: #111;
+    box-shadow: 0 0 5px #00ffffaa;
+  }
+  .name {
+    font-weight: 700;
+    font-size: 14px;
+    color: #eee;
+    user-select: none;
+  }
+  .record {
+    font-size: 11px;
+    color: #ccc;
+    user-select: none;
+    min-width: 65px;
+    text-align: center;
+    font-style: italic;
+  }
+  .score {
+    font-family: 'Orbitron', monospace;
+    font-size: 17px;
+    font-weight: 700;
+    min-width: 50px;
+    text-align: right;
+    color: #00ffff;
+    user-select:none;
+  }
+  .opponent {
+    font-size: 12px;
+    font-style: italic;
+    color: #66cccc;
+    min-width: 140px;
+    text-align: left;
+    user-select:none;
+  }
+  .game-status {
+    font-size: 12px;
+    color: #44ffffaa;
+    font-style: italic;
+    margin-left: 6px;
+    user-select:none;
+    min-width: 130px;
+    text-align: right;
+  }
+  #nfllist {
+    max-height: 97vh;
+  }
+</style>
+</head>
+<body>
+  <div class="container" role="main">
+    <section class="panel" id="ncaapanel" aria-label="NCAA Top 25 Football Live Scores">
+      <h2>NCAA Top 25 Live Scores</h2>
+      <div id="ncaalist" class="list" role="list">Loading...</div>
+    </section>
+
+    <section class="panel" id="nflpanel" aria-label="NFL Scores">
+      <h2>NFL Scores</h2>
+      <div id="nfllist" class="list" role="list">Loading...</div>
+    </section>
+  </div>
+
+<script>
+const UPDATE_MS = 60000;
+
+function getTeamLogo(team) {
+  if (!team) return 'https://via.placeholder.com/28?text=?';
+
+  if (team.logos && team.logos.length) {
+    const logoObj = team.logos.find(l => l.width <= 64) || team.logos[0];
+    if (logoObj?.href) return logoObj.href;
+  }
+
+  if (team.id) {
+    const idNum = parseInt(team.id, 10);
+    if (idNum && idNum < 1000) {
+      // NCAA logos by team id
+      return `https://a.espncdn.com/i/teamlogos/college-football/500/${team.id}.png`;
+    } else {
+      // NFL logos by abbreviation lowercased
+      if (team.abbreviation) {
+        return `https://a.espncdn.com/i/teamlogos/nfl/500/${team.abbreviation.toLowerCase()}.png`;
+      }
+      return `https://a.espncdn.com/i/teamlogos/nfl/500/${team.id}.png`;
+    }
+  }
+  return 'https://via.placeholder.com/28?text=?';
+}
+
+async function fetchJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Fetch failed: ' + res.status);
+  return await res.json();
+}
+
+async function fetchTop25Teams() {
+  const data = await fetchJson('https://site.api.espn.com/apis/site/v2/sports/football/college-football/rankings');
+  let group = data?.rankings?.[0] || null;
+  if (!group) return [];
+  return group.ranks?.slice(0,25).map(t => t.team);
+}
+
+async function fetchNCAAGames() {
+  const data = await fetchJson('https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard');
+  return data?.events || [];
+}
+
+function findTeamGameScore(team, games) {
+  for (const ev of games) {
+    const comps = ev.competitions?.[0]?.competitors || [];
+    for (const comp of comps) {
+      if (comp.team?.id === team.id) {
+        const opp = comps.find(c => c.team?.id !== team.id);
+        return {
+          teamScore: comp.score ?? '',
+          oppName: opp?.team?.displayName || 'Unknown',
+          oppScore: opp?.score ?? '',
+          status: ev.status?.type?.shortDetail || ev.status?.type?.description || '',
+          isHome: comp.homeAway === 'home'
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function updateNCAA() {
+  const el = document.getElementById('ncaalist');
+  try {
+    const teams = await fetchTop25Teams();
+    const games = await fetchNCAAGames();
+    el.innerHTML = '';
+    teams.forEach((team, idx) => {
+      const row = document.createElement('div');
+      row.className = 'team';
+
+      const left = document.createElement('div');
+      left.className = 'team-left';
+
+      const rank = document.createElement('div');
+      rank.className = 'rank';
+      rank.textContent = idx + 1;
+
+      const logo = document.createElement('img');
+      logo.className = 'logo';
+      logo.src = getTeamLogo(team);
+      logo.alt = team.displayName + ' logo';
+
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = team.displayName;
+
+      left.append(rank, logo, name);
+
+      const oppDiv = document.createElement('div');
+      oppDiv.className = 'opponent';
+
+      const score = document.createElement('div');
+      score.className = 'score';
+
+      const record = document.createElement('div');
+      record.className = 'record';
+
+      const gameInfo = findTeamGameScore(team, games);
+
+      if (gameInfo) {
+        oppDiv.textContent = `${gameInfo.oppName}`;
+        score.textContent = `${gameInfo.teamScore} - ${gameInfo.oppScore}`;
+        record.textContent = gameInfo.status;
+      } else {
+        oppDiv.textContent = 'No Game';
+        score.textContent = '';
+        record.textContent = '';
+      }
+
+      row.append(left, oppDiv, record, score);
+      el.appendChild(row);
+    });
+  } catch (e) {
+    console.error('NCAA fetch error', e);
+    el.innerText = 'Error loading NCAA scores — check console.';
+  }
+}
+
+async function updateNFL() {
+  const el = document.getElementById('nfllist');
+  try {
+    const data = await fetchJson('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
+    const events = data?.events || [];
+    if (!events.length) {
+      el.innerText = 'No games found';
+      return;
+    }
+    el.innerHTML = '';
+    events.forEach(ev => {
+      const g = document.createElement('div');
+      g.className = 'game';
+
+      const comps = ev.competitions?.[0]?.competitors || [];
+
+      comps.forEach(team => {
+        const row = document.createElement('div');
+        row.className = 'team-left';
+
+        const logo = document.createElement('img');
+        logo.className = 'logo';
+        logo.src = getTeamLogo(team.team);
+        logo.alt = team.team?.displayName + ' logo';
+
+        const name = document.createElement('div');
+        name.className = 'name';
+        name.textContent = team.team?.abbreviation || team.team?.displayName || team.team?.name;
+
+        const record = document.createElement('div');
+        record.className = 'record';
+        record.textContent = team.records?.[0]?.summary || '';
+
+        const score = document.createElement('div');
+        score.className = 'score';
+        score.textContent = team.score ?? '';
+
+        row.append(logo, name, record, score);
+
+        g.appendChild(row);
+      });
+
+      const status = document.createElement('div');
+      status.className = 'game-status';
+      status.textContent = ev.status?.type?.shortDetail || ev.status?.type?.description || '';
+
+      g.appendChild(status);
+      el.appendChild(g);
+    });
+  } catch (e) {
+    console.error('NFL fetch error', e);
+    el.innerText = 'Error loading NFL scores — check console.';
+  }
+}
+
+async function updateAll() {
+  await Promise.allSettled([updateNCAA(), updateNFL()]);
+}
+
+updateAll();
+setInterval(updateAll, UPDATE_MS);
+</script>
+</body>
+</html>
